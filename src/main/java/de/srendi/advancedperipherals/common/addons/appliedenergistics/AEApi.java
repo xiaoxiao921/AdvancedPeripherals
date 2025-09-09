@@ -22,6 +22,7 @@ import appeng.api.storage.cells.IBasicCellItem;
 import appeng.blockentity.storage.DriveBlockEntity;
 import appeng.core.definitions.AEItems;
 import appeng.crafting.execution.CraftingCpuLogic;
+import appeng.crafting.inv.ListCraftingInventory;
 import appeng.crafting.pattern.EncodedPatternItem;
 import appeng.helpers.patternprovider.PatternContainer;
 import appeng.items.storage.BasicStorageCell;
@@ -58,9 +59,14 @@ import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import net.neoforged.neoforge.items.IItemHandler;
+import net.pedroksl.advanced_ae.common.cluster.AdvCraftingCPU;
+import net.pedroksl.advanced_ae.common.logic.AdvCraftingCPULogic;
+import net.pedroksl.advanced_ae.common.logic.ExecutingCraftingJob;
+
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -476,7 +482,7 @@ public class AEApi {
         properties.put("coProcessors", coProcessors);
         properties.put("isBusy", isBusy);
         if (!recursive)
-            properties.put("craftingJob", cpu.getJobStatus() != null ? parseCraftingJob(cpu.getJobStatus(), null, null) : null);
+            properties.put("craftingJob", cpu.getJobStatus() != null ? parseCraftingJob(cpu.getJobStatus(), null, cpu) : null);
         properties.put("name", cpu.getName() != null ? cpu.getName().getString() : "Unnamed");
         properties.put("selectionMode", cpu.getSelectionMode().toString());
 
@@ -490,17 +496,66 @@ public class AEApi {
         properties.put("quantity", status.crafting().amount());
         properties.put("resource", parseGenericStack(status.crafting()));
 
+        properties.put("elapsed_time_nanos", status.elapsedTimeNanos());
+        properties.put("progress", status.progress());
+        properties.put("total_items", status.totalItems());
+
         if (cpu != null) {
-            CraftingCpuLogic craftingCpuLogic = ((CraftingCPUCluster) cpu).craftingLogic;
+            if (cpu instanceof CraftingCPUCluster cpuCluster) {
+                var craftingCpuLogic = cpuCluster.craftingLogic;
             long pending = craftingCpuLogic.getPendingOutputs(status.crafting().what());
             long active = craftingCpuLogic.getWaitingFor(status.crafting().what());
             long crafted = status.crafting().amount() - (pending + active);
+
             properties.put("completion", crafted / (double) status.crafting().amount());
             properties.put("crafted", crafted);
-
             properties.put("id", craftingCpuLogic.getLastLink().getCraftingID().toString());
+                properties.put("cpu", parseCraftingCPU(cpu, true));
+            } else if (cpu instanceof AdvCraftingCPU advCpu) {
+                try {
+                    var craftingCpuLogic = advCpu.craftingLogic;
 
+                    Field jobField = AdvCraftingCPULogic.class.getDeclaredField("job");
+                    jobField.setAccessible(true);
+
+                    var waitingForField = ExecutingCraftingJob.class.getDeclaredField("waitingFor");
+                    waitingForField.setAccessible(true);
+
+                    var tasksField = ExecutingCraftingJob.class.getDeclaredField("tasks");
+                    tasksField.setAccessible(true);
+
+                    Class<?> taskProgressClass = null;
+                    for (Class<?> c : ExecutingCraftingJob.class.getDeclaredClasses()) {
+                        if (c.getSimpleName().equals("TaskProgress")) {
+                            taskProgressClass = c;
+                            break;
+                        }
+                    }
+
+                    Field valueField = null;
+                    valueField = taskProgressClass.getDeclaredField("value");
+                    valueField.setAccessible(true); // allow reading/writing
+
+                    ExecutingCraftingJob job = (ExecutingCraftingJob) jobField.get(craftingCpuLogic);
+                    if (job != null) {
+                        var waitingFor = (ListCraftingInventory) waitingForField.get(job);
+
+                        var tasks = (Map<IPatternDetails, ?>) tasksField.get(job);
+                        var scheduled_crafts = new ArrayList<>();
+                        for (var t : tasks.entrySet()) {
+                            scheduled_crafts.addAll(t.getKey().getOutputs().stream()
+                                    .map(AEApi::parseGenericStack).collect(Collectors.toList()));
+                        }
+                        properties.put("active_crafts", parseKeyCounter(waitingFor.list));
+                        properties.put("scheduled_crafts", scheduled_crafts);
+                    }
+
+                    properties.put("id", craftingCpuLogic.getLastLink().getCraftingID().toString());
             properties.put("cpu", parseCraftingCPU(cpu, true));
+                } catch (Exception e) {
+                    e.printStackTrace();
+                }
+            }
         }
 
         return properties;

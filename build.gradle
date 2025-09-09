@@ -3,7 +3,6 @@ import net.darkhax.curseforgegradle.TaskPublishCurseForge
 import java.text.SimpleDateFormat
 
 plugins {
-    id 'checkstyle'
     id 'idea'
     id 'java'
     id 'maven-publish'
@@ -284,6 +283,9 @@ dependencies {
     // Testing stuff
     // JEI
     implementation "mezz.jei:jei-${jei_version}"
+
+    compileOnly "curse.maven:advancedae-1084104:6225993"
+    runtimeOnly "curse.maven:advancedae-1084104:6225993"
 }
 
 
@@ -319,16 +321,6 @@ jar {
                     "Implementation-Timestamp": new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")])
     })
     archiveFileName = "AdvancedPeripherals-${minecraft_version}-${mod_version}.jar"
-}
-
-tasks.withType(Checkstyle) {
-    reports {
-        xml.required = false
-        html.required = false
-    }
-    // Checkstyle is compatible with the configuration cache, however we need to disable it to prevent a build issue with teamcity
-    notCompatibleWithConfigurationCache()
-    outputs.upToDateWhen { false }
 }
 
 tasks.withType(ProcessResources).configureEach {
